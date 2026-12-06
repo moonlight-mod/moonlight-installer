@@ -1,3 +1,5 @@
+use std::path::Path;
+
 #[derive(thiserror::Error, serde::Serialize, serde::Deserialize, Debug)]
 pub enum MoonlightError {
     #[error("failed to get windows file lock: {0}")]
@@ -12,13 +14,25 @@ pub enum MoonlightError {
 
 pub type Result<T> = std::result::Result<T, MoonlightError>;
 
+impl MoonlightError {
+    #[must_use]
+    pub fn from_io_with_path(value: std::io::Error, path: &Path) -> Self {
+        let message = format!("{value}: {}", path.display());
+        Self::from_io_message(value.raw_os_error(), message)
+    }
+
+    fn from_io_message(raw_os_error: Option<i32>, message: String) -> Self {
+        match (raw_os_error, std::env::consts::OS) {
+            (Some(32), "windows") => Self::WindowsFileLock(message),
+            (Some(1), "macos") => Self::MacOSNoPermission(message),
+            _ => Self::Unknown(message),
+        }
+    }
+}
+
 impl From<std::io::Error> for MoonlightError {
     fn from(value: std::io::Error) -> Self {
-        match (value.raw_os_error(), std::env::consts::OS) {
-            (Some(32), "windows") => Self::WindowsFileLock(value.to_string()),
-            (Some(1), "macos") => Self::MacOSNoPermission(value.to_string()),
-            _ => Self::Unknown(value.to_string()),
-        }
+        Self::from_io_message(value.raw_os_error(), value.to_string())
     }
 }
 
