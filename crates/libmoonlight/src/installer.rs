@@ -2,7 +2,7 @@ use super::types::{Branch, DetectedInstall, GitHubRelease, InstallInfo, Moonligh
 use super::util::{get_download_dir, get_home_dir};
 use crate::{
     ensure_flatpak_overrides, get_app_dir, get_dot_config, get_local_share,
-    get_local_share_workaround, get_moonlight_dir, DOWNLOAD_DIR, PATCHED_ASAR,
+    get_local_share_workaround, get_moonlight_dir, MoonlightError, DOWNLOAD_DIR, PATCHED_ASAR,
 };
 use std::env::home_dir;
 use std::fs::DirEntry;
@@ -295,15 +295,21 @@ impl Installer {
         // TODO: flatpak and stuff
         let app_dir = get_app_dir(&install.path)?;
         let asar = app_dir.join("app.asar");
-        std::fs::rename(&asar, asar.with_file_name(PATCHED_ASAR))?;
-        std::fs::create_dir(app_dir.join("app"))?;
+        std::fs::rename(&asar, asar.with_file_name(PATCHED_ASAR))
+            .map_err(|error| MoonlightError::from_io_with_path(error, &asar))?;
+
+        let injector_dir = app_dir.join("app");
+        std::fs::create_dir(&injector_dir)
+            .map_err(|error| MoonlightError::from_io_with_path(error, &injector_dir))?;
 
         let json = serde_json::json!({
           "name": "discord",
           "main": "./injector.js",
           "private": true
         });
-        std::fs::write(app_dir.join("app/package.json"), json.to_string())?;
+        let package_json = injector_dir.join("package.json");
+        std::fs::write(&package_json, json.to_string())
+            .map_err(|error| MoonlightError::from_io_with_path(error, &package_json))?;
 
         let moonlight_injector = download_dir.join("injector.js");
         let injector = format!(
@@ -316,7 +322,9 @@ const DOWNLOAD_DIR = {};
             serde_json::to_string(DOWNLOAD_DIR).unwrap(),
             include_str!("injector.js")
         );
-        std::fs::write(app_dir.join("app/injector.js"), injector)?;
+        let injector_path = injector_dir.join("injector.js");
+        std::fs::write(&injector_path, injector)
+            .map_err(|error| MoonlightError::from_io_with_path(error, &injector_path))?;
 
         if let Some(flatpak_id) = install.flatpak_id.as_deref() {
             ensure_flatpak_overrides(flatpak_id)?;
@@ -328,8 +336,12 @@ const DOWNLOAD_DIR = {};
     pub fn unpatch_install(&self, install: &DetectedInstall) -> crate::Result<()> {
         let app_dir = get_app_dir(&install.path)?;
         let asar = app_dir.join(PATCHED_ASAR);
-        std::fs::rename(&asar, asar.with_file_name("app.asar"))?;
-        std::fs::remove_dir_all(app_dir.join("app"))?;
+        std::fs::rename(&asar, asar.with_file_name("app.asar"))
+            .map_err(|error| MoonlightError::from_io_with_path(error, &asar))?;
+
+        let injector_dir = app_dir.join("app");
+        std::fs::remove_dir_all(&injector_dir)
+            .map_err(|error| MoonlightError::from_io_with_path(error, &injector_dir))?;
         Ok(())
     }
 
